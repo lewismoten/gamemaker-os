@@ -31,7 +31,7 @@ GMPCORE := src/gmp.cpp src/asset_scratch.h third_party/gmcore/gmsmall.h third_pa
 GMCORE := third_party/gmcore/gmcore.h third_party/gmcore/gmmon.h
 SDK := sdk/lib/crt0.S src/libc.c
 VENDOR_OBJS := build/sdk_mem.o build/puff.o
-.PHONY: all host test test-asan clean js quota
+.PHONY: all host test test-host test-asan clean js quota
 all: build/GMOS.ELF
 build:
 	mkdir -p $@
@@ -76,6 +76,9 @@ $(HOSTDIR)/gmplay: tests/host/gmplay.cpp tests/host/hostio.h $(PLAYCORE) $(GMCOR
 # The kernel refuses a program whose loaded image tops U_IMAGE_QUOTA (8 MiB): fail while 64 KiB short of it.
 quota: build/GMOS.ELF
 	$(PYTHON) tools/check_quota.py build/GMOS.ELF $(wildcard build/js/JS.full.elf)
+# Host-only suite: excludes the ARM build test and quota prerequisite.
+test-host: host
+	GMOS_HOST_ONLY=1 GMOS_HOST=$(HOSTDIR) $(PYTHON) -m unittest discover -s tests -v
 test: host quota
 	GMOS_HOST=$(HOSTDIR) $(PYTHON) -m unittest discover -s tests -v
 # The host suite again with AddressSanitizer and UndefinedBehaviorSanitizer in

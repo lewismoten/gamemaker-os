@@ -50,18 +50,24 @@ CRC32 detects accidental corruption, not malicious cache modification.
 
 ## Publication and failure
 
-Only publish a complete newly built cache. Write GAMES.TMP in bounded chunks,
-fsync, close, then cache-only rename-over GAMES.IDX. Kernel COW keeps old data
-until destination publication and uses independent source/destination chains.
-An unchanged warm scan does **zero writes**. An interrupted transaction's temp
-is never consumed as an index and may survive until another successful rebuild.
+GMOS reads the existing validated index and keeps freshly discovered records in
+RAM. After discovery completes, publication waits until an input-empty pass
+with no demo and at least two seconds since input. Clean Quit also publishes
+pending records. The shipped integration patch removes the every-25-ZIP /
+30-second publication during discovery. Failed publication stays pending and
+idle retries wait one minute.
 
-Cache write/rename failures leave the live list usable and emit one diagnostic;
-rebuild is still possible in RAM on read-only/full/problematic media. See the
-kernel's `docs/cache-storage.md`: whole-sector durability, initially non-cross-
-linked FAT and orphan/mirror-repair limitations are explicit. This is not proof
-of arbitrary real-card torn-sector or physical-removal safety. No persistent
-success is claimed when the writer fails.
+Publication writes GAMES.TMP in 4096-byte chunks with heartbeat checkpoints,
+then fsyncs, closes, and atomically renames it over GAMES.IDX. Only GAMES.IDX is
+loaded; its size, format, record lengths and CRC are validated before replay.
+An interrupted or partial temp is never consumed. Unchanged warm scans do zero
+writes. The host probe uses the same publication implementation as production.
+
+**This restores persistence but does not establish a frame-budget bound.** The
+SDK's synchronous fsync and copy/publish rename cannot yield to GMOS inside a
+call. The 2100 ms injected rename still misses the heartbeat deadline at idle.
+Kernel support for cooperative commits is required for the strict stall fix;
+see [the investigation](list-stall.md). This mitigation is not board-qualified.
 
 ## Reproduce host measurements
 

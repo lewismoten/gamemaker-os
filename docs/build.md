@@ -66,6 +66,7 @@ pinned at `1476df1e159c798633910e76f898d8347e12c3ee`.
 ```
 make            # build/GMOS.ELF (Arm GNU toolchain; set TOOLCHAIN to its prefix)
 make host       # host libraries, gmplay and jsrun
+make test-host  # host suite only; excludes ARM build/quota
 make js         # build/JS.ELF (separate from the default build)
 make quota      # build GMOS.ELF and check image size (also JS.full.elf if present)
 make test       # host + quota + unittest; renders build/host/*.png

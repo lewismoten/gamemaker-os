@@ -138,8 +138,8 @@ static void cache_source_put(const char *path,const void *key,unsigned kn,const 
  gc_add(&scan_cache,path,key,kn,cache_wire,34+gn+s->record_bytes);
 }
 static uint32_t cache_pending; /* bytes of the fresh cache still to persist: cache_flush writes them */
-/* The scan is done: close the fresh cache in memory. Writing it (an fsync and a rename can block for half a second)
-   waits for cache_flush, which GMOS calls once the games list is on screen. */
+/* Seal after discovery; publish only from an idle pass or clean shutdown.
+ * SDK fsync/rename remain synchronous: idle publication has no latency bound. */
 static void cache_end(void) {
  cache_pending=0;
  if(!cache_enabled)return;
@@ -149,8 +149,10 @@ static void cache_end(void) {
  cache_pending=n;
 }
 /* Persist the fresh cache: write temp file, fsync, rename (power-cut safe). Each step's time is logged once. */
+static uint64_t cache_try_ns; /* failed writes retry after a minute */
 static void cache_flush(void) {
- uint32_t n=cache_pending;cache_pending=0;if(!n)return;
+ uint32_t n=cache_pending;if(!n)return;
+ sbx_clock_ns(&cache_try_ns);
  uint64_t t0=0,t1=0,fd,got,wmax=0,wsum=0;uint32_t chunks=0;
  sbx_clock_ns(&t0);
  int bad=sbx_open("/sd/OS/CACHE/GAMES.TMP",22,SBX_O_WRONLY|SBX_O_CREAT|SBX_O_TRUNC,&fd);
@@ -163,7 +165,7 @@ static void cache_flush(void) {
    sbx_clock_ns(&a1);a1-=a0;wsum+=a1;if(a1>wmax)wmax=a1;chunks++;heartbeat();}
   sbx_clock_ns(&t1);t0=t1;
   if(!bad)bad=sbx_fsync(fd);
-  heartbeat(); /* first syscall after bounded storage work: report progress */
+  heartbeat(); /* report progress between synchronous storage calls */
   sbx_clock_ns(&t1);fs_ms=(t1-t0)/1000000u;t0=t1;
   sbx_close(fd);
   if(!bad){bad=sbx_rename("/sd/OS/CACHE/GAMES.TMP",22,"/sd/OS/CACHE/GAMES.IDX",22);heartbeat();}
@@ -172,4 +174,12 @@ static void cache_flush(void) {
  {char l[160],*p=put(l,"GMOS cache write ");p=num(p,n);p=put(p," bytes: open ");p=num(p,(uint32_t)open_ms);p=put(p," ms, ");p=num(p,chunks);p=put(p," writes ");p=num(p,(uint32_t)(wsum/1000000u));
   p=put(p," ms (worst ");p=num(p,(uint32_t)(wmax/1000000u));p=put(p,"), fsync ");p=num(p,(uint32_t)fs_ms);p=put(p," ms, close+rename ");p=num(p,(uint32_t)rn_ms);put(p," ms");say(l);}
  if(bad)say("GMOS cache write unavailable; live scan retained");
+ else cache_pending=0;
+}
+/* Called only after input returned EAGAIN and no demo is active. ready means
+ * all discovery is complete; idle time does not bound synchronous SDK calls. */
+static int cache_publish_idle(uint64_t now,uint64_t last_input,int ready) {
+ if(!ready||!cache_pending||now-last_input<2000000000ull||
+    (cache_try_ns&&now-cache_try_ns<60000000000ull))return 0;
+ cache_flush();heartbeat();return 1;
 }

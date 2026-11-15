@@ -774,11 +774,10 @@ int main(const sbx_startup *start) {
   }
   ge_library(menu.count);
   show_list(px);
-  cache_flush(); /* the scan cache, now that the list is up (the kernel queues key presses meanwhile) */
   open_input();
   if (!have_input) say("GMOS no input yet; trying again");
   static sbx_input_event ev[16]; uint64_t got;
-  audio_open(); doing = "list"; uint64_t list_log = clock_ns();
+  audio_open(); doing = "list"; uint64_t list_log = clock_ns(), cache_idle = list_log;
   for (;;) {
     heartbeat();
     if (aud_on) {
@@ -787,6 +786,7 @@ int main(const sbx_startup *start) {
     }
     ge_poll();
     if (!have_input) {
+      if (!demo_on && cache_publish_idle(clock_ns(), cache_idle, 1)) continue;
       sbx_sleep_until(clock_ns() + 100000000ull);
       open_input();
       continue;
@@ -798,6 +798,7 @@ int main(const sbx_startup *start) {
         else {uint64_t w = gs_wake(&game, clock_ns()), n = clock_ns() + 10000000ull; sbx_sleep_until(w < n ? w : n);}
         continue;
       }
+      if (cache_publish_idle(clock_ns(), cache_idle, 1)) continue;
       doing = "thumbnail";
       if (load_next_thumb()) {doing = "list"; show_list(px);}
       else {
@@ -808,6 +809,7 @@ int main(const sbx_startup *start) {
       }
       continue;
     }
+    cache_idle = clock_ns();
     demo_idle = clock_ns();
     {int stopped = 0; for (uint32_t i = 0; i < got / sizeof ev[0]; i++) if (demo_on && gs_demo_stops(ev[i].type, ev[i].value)) {demo_stop("a key"); stopped = 1; break;} if (stopped) show_list(px);}
     if (s) {sbx_close(in_fd); have_input = 0; say(s == -SBX_ENODEV ? "GMOS input removed" : "GMOS input error"); continue;}
@@ -839,7 +841,7 @@ int main(const sbx_startup *start) {
         if (have_input) {sbx_input_state st; sbx_input_state_get(in_fd, &st);}
         break;
       }
-      if (a == GM_QUIT) {say("GMOS quit"); return 0;}
+      if (a == GM_QUIT) {cache_flush(); say("GMOS quit"); return 0;}
     }
     if (redraw) show_list(px);
   }

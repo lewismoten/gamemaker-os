@@ -280,6 +280,7 @@ class Board(unittest.TestCase):
 class Build(unittest.TestCase):
     def test_font_source_is_current(self):
         self.assertEqual(subprocess.run([sys.executable, str(ROOT / 'tools/make_font.py'), '--check']).returncode, 0)
+    @unittest.skipIf(os.environ.get("GMOS_HOST_ONLY"), "host-only run: ARM build excluded")
     def test_arm_program(self):
         cc = os.environ.get('TOOLCHAIN', '/Applications/ArmGNUToolchain/15.3.rel2/arm-none-eabi/bin/arm-none-eabi-') + 'gcc'
         if not pathlib.Path(cc).exists(): self.skipTest('no Arm GNU toolchain')

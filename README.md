@@ -36,7 +36,7 @@ alongside GMP packs. Kernel ABI 1.5+ is required for long names; the vendored SD
 See [copying games and verification limits](docs/drag-drop.md). This candidate
 is host-qualified; its new FAT-card/Pi workflow is **hardware-untested**.
 
-`GMOS.ELF` is built only against the sandbox-kernel SDK, vendored in `sdk/` at the kernel commit named in `sdk/PINNED`, and the shared play core in `third_party/gmcore` (commit in its `PINNED`). `make` builds it with the Arm GNU toolchain; `make test` builds the host tools and `GMOS.ELF`, checks the 8 MiB image quota with 64 KiB headroom, runs the host tests and renders PNG files in `build/host/`. `make js` builds the separate `build/JS.ELF`; it is not part of the default build. See [docs/build.md](docs/build.md) for installing it on a card and driving it over USB.
+`GMOS.ELF` is built only against the sandbox-kernel SDK, vendored in `sdk/` at the kernel commit named in `sdk/PINNED`, and the shared play core in `third_party/gmcore` (commit in its `PINNED`). `make` builds it with the Arm GNU toolchain; `make test` builds the host tools and `GMOS.ELF`, checks the 8 MiB image quota with 64 KiB headroom, runs the host tests and renders PNG files in `build/host/`. `make js` builds the separate `build/JS.ELF`; it is not part of the default build. For host-only validation use `make test-host` (excludes the ARM build and quota). See [docs/build.md](docs/build.md) for installing it on a card and driving it over USB.
 
 The [PC-speaker PCM producer](docs/pcspeaker-host.md) is linked into `GMOS.ELF`
 and the host gameplay library. Local audio combines it with CMF/OPL2 music and
