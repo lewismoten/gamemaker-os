@@ -57,17 +57,59 @@ pending records. The shipped integration patch removes the every-25-ZIP /
 30-second publication during discovery. Failed publication stays pending and
 idle retries wait one minute.
 
-Publication writes GAMES.TMP in 4096-byte chunks with heartbeat checkpoints,
-then fsyncs, closes, and atomically renames it over GAMES.IDX. Only GAMES.IDX is
-loaded; its size, format, record lengths and CRC are validated before replay.
-An interrupted or partial temp is never consumed. Unchanged warm scans do zero
-writes. The host probe uses the same publication implementation as production.
+On startup **major 1, minor >=11**, GMOS stages GAMES.TMP in kernel RAM in
+4096-byte chunks with health checkpoints, then calls `sbx_cache_submit` (22)
+directly to GAMES.IDX. An accepted submission consumes the handle; GMOS does
+**no fsync, close or rename** afterward and creates no on-card TMP. The kernel
+owns an immutable snapshot. GMOS retains its pending byte count and submitted
+revision, polling `sbx_cache_status` (23) once per waiting frame. Only DONE
+clears the matching dirty revision; discoveries sealed after submission remain
+dirty. ERROR, including an error after publication, retains RAM for a complete
+retry instead of assuming the destination is old. Idle cache retries wait one
+minute. Submission failure closes the unconsumed handle and retains dirty data.
 
-**This restores persistence but does not establish a frame-budget bound.** The
-SDK's synchronous fsync and copy/publish rename cannot yield to GMOS inside a
-call. The 2100 ms injected rename still misses the heartbeat deadline at idle.
-Kernel support for cooperative commits is required for the strict stall fix;
-see [the investigation](list-stall.md). This mitigation is not board-qualified.
+On **ABI 1.4–1.10**, the existing fsync, close and copy/publish rename sequence
+is unchanged. Those kernels can still exceed the heartbeat deadline during
+publication; the idle gate cannot bound a synchronous call. Earlier kernels
+remain uncached. The SDK headers `sdk/include/sandbox/abi.h` and `syscall.h`
+were copied byte-for-byte from sandbox-kernel `a958c60`; see `sdk/PINNED`.
+
+The list, game and Top Ten loops share a storage frame service. During a pending
+job (or queued save staging/retry) it presents the current framebuffer, sends
+health, polls e-ink, feeds audio silence, and sleeps 10 ms before the next pass.
+It defers thumbnails, songs, VOC reads/seeks, enumeration, launches and save
+loads. Input remains queued in the kernel; existing SYN_DROPPED recovery handles
+overflow after completion. This deliberately pauses asset-dependent interaction
+and streaming audio; it does not promise uninterrupted gameplay/audio. No SD
+operation is spun on or treated as a missing asset because it returned EBUSY.
+
+The production `/OS/SAVES` transport also uses submission on 1.11, including F5
+GAME<n>.SAV, SAVNAMES.DAT and Top Ten scores. A bounded three-entry RAM queue
+copies the caller's bytes (up to 41505 bytes per entry); save API success means
+accepted into this queue, not durable. Full queues/oversize data are reported.
+Each frame stages at most 4096 bytes or submits/polls one job. Snapshots are
+released only on DONE; ERROR is logged and retries after one minute, EBUSY on
+a writer retries on a later frame. Asset work stays deferred throughout the
+queue drain, preventing a subsequent load from observing an older save. Old
+kernels retain the synchronous save transport. Names and game files remain
+separate publications, with no new multi-file atomicity guarantee.
+
+Clean Quit drains saves first, starts a final cache attempt, then keeps using
+ordinary waiting frames and health until DONE. On ABI 1.11, cache ERROR cancels Quit and
+reports the retained dirty cache; a later Quit can retry. Failed save jobs stay
+queued and keep servicing frames while retrying. Abrupt power loss can lose RAM
+jobs. Only GAMES.IDX is loaded, with size, format, record lengths and CRC checked;
+a partial TMP is ignored. Unchanged warm scans do zero writes.
+
+The 70 s host benchmark now checks **both ABI 1.10 and 1.11**, including the
+publication within frame/health maxima. Under the 423+809 / 423+2100 ms slow-SD
+models, 1.11 has a 1 ms maximum injected worker slice, zero over-budget frames,
+and a 16.667 ms maximum modeled health gap; legacy stalls remain 1232/2523 ms.
+These are simulated storage timings plus native host rendering, not a measured
+Pi bound. The POSIX fake stages in RAM, consumes handles on submit, enforces
+pending EBUSY, and advances its worker separately from status. The optional
+direct FAT profiling tool remains a legacy transport (submit/status ENOSYS).
+See [current paired results and hardware limitations](list-stall.md).
 
 ## Reproduce host measurements
 
@@ -130,8 +172,8 @@ measure the first rebuild **separately** from at least five subsequent restarts
 without PUTF. Compare old/new GMOS and old/new kernel separately to isolate FAT
 sector batching vs cache reuse. Record at least three cold launches too.
 Measure hello→`GMOS N games in /sd/GAMES`, then first/all-thumbnails-ready timing.
-Verify readiness <10s and heartbeat behavior, particularly bounded fsync/rename
-latency, on the actual card. Serial receipt times include transport/log latency.
+Verify readiness <10s and heartbeat behavior, particularly cooperative publication slice/frame/health
+latency on ABI 1.11 and legacy fsync/rename stalls, on the actual card. Serial receipt times include transport/log latency.
 
 Capture settled `GMOS list frame crc` for an identical recorded tab/page/key
 sequence on baseline, cold rebuild and warm startup. The old board-list.txt

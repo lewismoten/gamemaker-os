@@ -50,6 +50,10 @@ int32_t sbx_getdents(uint64_t h,void*b,uint32_t n,uint64_t*g){return fat_dents(h
 int32_t sbx_getdents_meta(uint64_t h,void*b,uint32_t n,uint64_t*g){return fat_dents(h,b,n,g,1);}
 int32_t sbx_getdents_long_meta(uint64_t h,void*b,uint32_t n,uint64_t*g){return fat_dents(h,b,n,g,2);}
 int32_t sbx_write(uint64_t h,const void*b,uint32_t n,uint64_t*got){if(h!=0xfeed)return -9;if(n>sizeof writebuf-writeused)return -28;memcpy(writebuf+writeused,b,n);writeused+=n;*got=n;return 0;}
+/* This optional direct FAT transport models legacy publication only. The
+ * cooperative syscall/worker contract is exercised by the POSIX frame probe. */
+int32_t sbx_cache_submit(uint64_t h,const char*p,uint32_t n){(void)h;(void)p;(void)n;return -38;}
+int32_t sbx_cache_status(sbx_cache_status_rec*r){(void)r;return -38;}
 int32_t sbx_fsync(uint64_t h){return h==0xfeed?fatcache_put(writename,writebuf,writeused):-9;}
 int32_t sbx_rename(const char*a,uint32_t an,const char*b,uint32_t bn){
  if(an<14||an>25||bn<14||bn>25||memcmp(a,"/sd/OS/CACHE/",13)||memcmp(b,"/sd/OS/CACHE/",13))return -30;

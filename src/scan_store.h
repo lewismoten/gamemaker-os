@@ -137,22 +137,23 @@ static void cache_source_put(const char *path,const void *key,unsigned kn,const 
  cache_copy(cache_wire+13,s->title,GM_TITLE_MAX+1);cache_copy(cache_wire+34,s->gam,gn);
  gc_add(&scan_cache,path,key,kn,cache_wire,34+gn+s->record_bytes);
 }
+static uint32_t cache_revision, cache_submitted_revision;
+static int cache_inflight, cache_failed;
 static uint32_t cache_pending; /* bytes of the fresh cache still to persist: cache_flush writes them */
-/* Seal after discovery; publish only from an idle pass or clean shutdown.
- * SDK fsync/rename remain synchronous: idle publication has no latency bound. */
+/* Seal after discovery; publish only from an idle pass or clean shutdown. */
 static void cache_end(void) {
  cache_pending=0;
  if(!cache_enabled)return;
  uint32_t n=gc_finish(&scan_cache);
  if(!n){say("GMOS cache capacity exceeded; live scan retained");return;}
  if(scan_cache.valid&&n==scan_cache.oldbytes&&cache_equal(cache_new,cache_old,n))return; /* no warm writes */
- cache_pending=n;
+ cache_pending=n;cache_revision++;
 }
-/* Persist the fresh cache: write temp file, fsync, rename (power-cut safe). Each step's time is logged once. */
+/* Stage the fresh cache, then submit on 1.11 or fsync/close/rename on older kernels. */
 static uint64_t cache_try_ns; /* failed writes retry after a minute */
 static void cache_flush(void) {
- uint32_t n=cache_pending;if(!n)return;
- sbx_clock_ns(&cache_try_ns);
+ uint32_t n=cache_pending;if(!n||cache_inflight)return;
+ cache_failed=0;sbx_clock_ns(&cache_try_ns);
  uint64_t t0=0,t1=0,fd,got,wmax=0,wsum=0;uint32_t chunks=0;
  sbx_clock_ns(&t0);
  int bad=sbx_open("/sd/OS/CACHE/GAMES.TMP",22,SBX_O_WRONLY|SBX_O_CREAT|SBX_O_TRUNC,&fd);
@@ -164,7 +165,10 @@ static void cache_flush(void) {
    if(sbx_write(fd,cache_new+at,take,&got)||got!=take){bad=1;break;}at+=take;
    sbx_clock_ns(&a1);a1-=a0;wsum+=a1;if(a1>wmax)wmax=a1;chunks++;heartbeat();}
   sbx_clock_ns(&t1);t0=t1;
-  if(!bad)bad=sbx_fsync(fd);
+  if(!bad&&abi_minor>=11){
+   bad=sbx_cache_submit(fd,"/sd/OS/CACHE/GAMES.IDX",22);
+   if(!bad){cache_inflight=1;cache_submitted_revision=cache_revision;return;}
+  } else if(!bad)bad=sbx_fsync(fd);
   heartbeat(); /* report progress between synchronous storage calls */
   sbx_clock_ns(&t1);fs_ms=(t1-t0)/1000000u;t0=t1;
   sbx_close(fd);
@@ -173,13 +177,33 @@ static void cache_flush(void) {
  }
  {char l[160],*p=put(l,"GMOS cache write ");p=num(p,n);p=put(p," bytes: open ");p=num(p,(uint32_t)open_ms);p=put(p," ms, ");p=num(p,chunks);p=put(p," writes ");p=num(p,(uint32_t)(wsum/1000000u));
   p=put(p," ms (worst ");p=num(p,(uint32_t)(wmax/1000000u));p=put(p,"), fsync ");p=num(p,(uint32_t)fs_ms);p=put(p," ms, close+rename ");p=num(p,(uint32_t)rn_ms);put(p," ms");say(l);}
- if(bad)say("GMOS cache write unavailable; live scan retained");
+ if(bad){cache_failed=1;say("GMOS cache write unavailable; live scan retained");}
  else cache_pending=0;
 }
-/* Called only after input returned EAGAIN and no demo is active. ready means
- * all discovery is complete; idle time does not bound synchronous SDK calls. */
+/* Poll once from the frame service; status itself does no storage work. */
+static void cache_poll(void) {
+ if(!cache_inflight)return;
+ sbx_cache_status_rec r;
+ int e=sbx_cache_status(&r);
+ if(!e&&r.state==SBX_COMMIT_PENDING)return;
+ cache_inflight=0;
+ if(!e&&r.state==SBX_COMMIT_DONE){
+  if(cache_revision==cache_submitted_revision)cache_pending=0;
+  say("GMOS cache publication done");
+ } else {cache_failed=1;sbx_clock_ns(&cache_try_ns);say("GMOS cache publication failed; retained for retry");}
+}
+/* Called on an input-empty pass with no demo; ready means discovery complete. */
 static int cache_publish_idle(uint64_t now,uint64_t last_input,int ready) {
- if(!ready||!cache_pending||now-last_input<2000000000ull||
+ if(!ready||cache_inflight||!cache_pending||now-last_input<2000000000ull||
     (cache_try_ns&&now-cache_try_ns<60000000000ull))return 0;
  cache_flush();heartbeat();return 1;
+}
+
+/* Clean Quit is a frame-driven drain, never a polling loop inside a frame. */
+static int cache_quit_step(void) {
+ if(abi_minor<11){cache_flush();return 0;} /* preserve legacy final-attempt exit */
+ if(cache_inflight)return 1;
+ if(cache_failed)return -1;
+ if(cache_pending)cache_flush();
+ return cache_inflight?1:cache_pending?-1:0;
 }

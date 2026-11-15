@@ -13,7 +13,7 @@ import tempfile
 import zipfile
 
 
-def run(repo, out):
+def run(repo, out, abi=10):
     out.mkdir(parents=True, exist_ok=True)
     card = out / 'card'
     (card / 'GAMES').mkdir(parents=True, exist_ok=True)
@@ -47,11 +47,22 @@ def run(repo, out):
     source = source.replace('static uint64_t ns(void)',
                             'static uint64_t model_ns, commit_ns, commits, last_health, max_health_gap;\nstatic uint64_t ns(void)', 1)
     source = source.replace('*t=ns();return 0;', '*t=model_ns;return 0;')
-    source = source.replace('return fsync(handles[h].f)?-5:0;',
-                            'model_ns+=423000000ull;return fsync(handles[h].f)?-5:0;')
+    source = source.replace('int32_t sbx_fsync(uint64_t h){', 'int32_t sbx_fsync(uint64_t h){model_ns+=423000000ull;')
     source = source.replace('return rename(ap,bp)?-5:0;',
                             'model_ns+=commit_ns;commits++;return rename(ap,bp)?-5:0;')
     source = source.replace('healths++;return 0;', 'healths++;if(model_ns-last_health>max_health_gap)max_health_gap=model_ns-last_health;last_health=model_ns;return 0;')
+    if 'static void host_cache_worker(void)' in source:
+        source = source.replace('static void host_cache_worker(void)', 'static void host_cache_worker_impl(void)', 1)
+        at = source.index('int main(int argc,char**argv)')
+        source = source[:at] + r'''static uint64_t worker_left;
+static void host_cache_worker(void) {
+ if(job_state!=SBX_COMMIT_PENDING)return;
+ if(!worker_left)worker_left=423000000ull+commit_ns;
+ uint64_t slice=worker_left<1000000?worker_left:1000000;
+ model_ns+=slice;worker_left-=slice;
+ if(!worker_left){host_cache_worker_impl();if(job_state==SBX_COMMIT_DONE)commits++;}
+}
+''' + source[at:]
     source = source[:source.index('int main(int argc,char**argv)')] + r'''
 #include "view.h"
 static uint16_t pixels[GM_W * GM_H];
@@ -59,12 +70,13 @@ int main(int argc,char **argv) {
  if(argc!=4)return 2;
  root=argv[1];commit_ns=strtoull(argv[2],0,10);
  for(unsigned i=0;i<64;i++)handles[i].f=-1;
- abi_minor=5;sp_set_abi(1,abi_minor);find_games();
+ abi_minor=BENCH_ABI;sp_set_abi(1,abi_minor);find_games();
  if(!strcmp(argv[3],"restart")) {
   DRAIN
   fprintf(stderr,"{\"cache_valid\":%u,\"rescan_count\":%u,\"cache_hits\":%u,\"games\":%u}\n",scan_cache.valid,cache_misses,cache_hits,menu.count);
   return 0;
  }
+ CHECKS
  POLICY
  uint64_t max_model=0,max_cpu=0,total_cpu=0,max_total=0;unsigned stalls=0;
  puts("frame,scheduled_ms,modeled_work_ms,host_frame_us");
@@ -80,6 +92,8 @@ int main(int argc,char **argv) {
    CHECKPOINT
   }
   IDLE
+  WORKER
+  heartbeat();
   cpu=ns()-cpu;total_cpu+=cpu;if(cpu>max_cpu)max_cpu=cpu;
   uint64_t cost=model_ns-start;
   if(cost+cpu>max_total)max_total=cost+cpu;
@@ -110,6 +124,45 @@ int main(int argc,char **argv) {
     cache_publish_idle(3000000000ull,0,0)||
     cache_publish_idle(3000000000ull,2000000000ull,1)||commits)return 10;
  cache_pending=saved;'''
+    checks = r'''if(!strcmp(argv[3],"checks")) {
+ if(abi_minor<11){
+  unsetenv("GMOS_SCAN_CACHE");
+  return cache_quit_step()||!cache_pending?20:0; /* legacy Quit exits even on error */
+ }
+ uint32_t dirty=cache_pending;uint64_t asset,dir,got,pos;
+ if(sbx_open("/sd/GAMES/LIBRARY.JSL",21,0,&asset)||sbx_open("/sd/GAMES",9,0,&dir))return 21;
+ setenv("GMOS_SUBMIT_ERROR","1",1);cache_flush();
+ if(cache_inflight||cache_pending!=dirty||writer_open)return 22;
+ unsetenv("GMOS_SUBMIT_ERROR");cache_flush();
+ if(!cache_inflight||cache_pending!=dirty||writer_open||job_state!=SBX_COMMIT_PENDING)return 23;
+ uint64_t calls=status_calls;cache_poll();
+ if(status_calls!=calls+1||job_state!=SBX_COMMIT_PENDING||cache_pending!=dirty)return 24;
+ uint8_t b[512];
+ if(sbx_open("/sd/GAMES",9,0,&got)!=-16||sbx_open("/sd/OS/CACHE/OTHER.TMP",22,0x601,&got)!=-16||
+    sbx_read(asset,b,1,&got)!=-16||sbx_seek(asset,0,&pos)!=-16||sbx_getdents_meta(dir,b,sizeof b,&got)!=-16)return 25;
+ setenv("GMOS_ASYNC_ERROR","1",1);
+ while(job_state==SBX_COMMIT_PENDING){heartbeat();host_cache_worker();cache_poll();}
+ if(cache_inflight||!cache_failed||cache_pending!=dirty||cache_quit_step()!=-1)return 26;
+ unsetenv("GMOS_ASYNC_ERROR");sbx_close(asset);sbx_close(dir);
+ cache_failed=0;cache_try_ns=0;
+ if(cache_quit_step()!=1||!cache_pending)return 27;
+ /* A later discovery must survive the older snapshot's DONE. */
+ cache_revision++;
+ while(cache_inflight){heartbeat();host_cache_worker();cache_poll();}
+ if(!cache_pending)return 28;
+ if(cache_quit_step()!=1)return 29;
+ /* Publication may succeed before cleanup reports ERROR. Retain and retry. */
+ while(job_state==SBX_COMMIT_PENDING){heartbeat();host_cache_worker();}
+ job_state=SBX_COMMIT_ERROR;job_error=-5;cache_poll();
+ if(!cache_pending||cache_quit_step()!=-1)return 30;
+ cache_failed=0;
+ if(cache_quit_step()!=1)return 31;
+ while(cache_inflight){heartbeat();host_cache_worker();cache_poll();}
+ if(cache_pending||cache_quit_step()||submit_calls<4)return 32;
+ return 0;
+}''' if 'static int cache_quit_step(' in (repo / 'src/scan_store.h').read_text() else ''
+    source = source.replace('CHECKS', checks)
+    source = source.replace('BENCH_ABI', str(abi)).replace('WORKER', 'host_cache_worker();cache_poll();' if 'static void cache_poll(' in (repo / 'src/scan_store.h').read_text() else '')
     source = source.replace('POLICY', policy)
     source = source.replace('CHECKPOINT', checkpoint).replace('IDLE', idle).replace('DRAIN', drain)
     # The profile probe provides a no-op drop hook. The real thumbnail module
@@ -138,6 +191,8 @@ int main(int argc,char **argv) {
                                     env=env, stdout=csv, stderr=subprocess.PIPE,
                                     text=True, check=True)
         row = json.loads(result.stderr)
+        row['abi_minor'] = abi
+        row['rename_ms'] = rename_ms
         # New process, same files and metadata: no fixture regeneration.
         def restart():
             result = subprocess.run([str(probe / 'scan-probe'), str(card), '0', 'restart'],
@@ -164,6 +219,7 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--repo', type=Path, default=Path(__file__).resolve().parents[1])
     parser.add_argument('--out', type=Path)
+    parser.add_argument('--abi', type=int, default=10, choices=(10,11))
     args = parser.parse_args()
     with tempfile.TemporaryDirectory(prefix='gmos-list-stall-') as tmp:
-        print(json.dumps(run(args.repo.resolve(), (args.out or Path(tmp)).resolve()), indent=2))
+        print(json.dumps(run(args.repo.resolve(), (args.out or Path(tmp)).resolve(), args.abi), indent=2))

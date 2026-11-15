@@ -348,6 +348,12 @@ static int32_t au_write(void *u, const void *pcm, uint32_t bytes) {
 static uint64_t au_now(void *u) {(void)u; uint64_t t = 0; sbx_clock_ns(&t); return t;}
 static const struct au_sink au_sink = {0, au_query, au_write, au_now};
 static void audio_poll(void) {
+  if (aud_on && (cache_inflight || save_sbx_busy())) {
+    /* Streaming VOC cannot read SD during a commit. Preserve its cursor and
+     * feed silence until it can resume, without turning EBUSY into EOF. */
+    static const int16_t silence[960];uint64_t done;
+    sbx_write(audio_fd,silence,sizeof silence,&done);return;
+  }
   if (aud_on && !aud_busy) {
     /* Leave the newly opened device unstarted while the library is silent.
        Once started, keep feeding silence between sounds: the kernel counts every short drain. */
@@ -478,6 +484,19 @@ static void bg_tick(void) {
     bg_picks++; bg_state = 1; bg_t0 = now; bg_loops0 = aud.cmf.loops; doing = "list";
   }
 }
+/* One storage pass per displayed waiting frame. Asset work and queued input
+ * resume after DONE; no SD error can be mistaken for a missing thumbnail/save.
+ * The kernel keeps input events; SYN_DROPPED uses the existing resync path. */
+static int storage_frame(void) {
+ cache_poll();
+ if(!cache_inflight&&save_sbx_frame(clock_ns()))say("GMOS save publication failed; snapshot retained for retry");
+ if(!cache_inflight&&!save_sbx_busy())return 0;
+ heartbeat();ge_poll(); /* heartbeat also services the audio hook */
+ sbx_fb_mode m;
+ if(!sbx_fb_query(fb_fd,&m))sbx_fb_present(fb_fd,0,0,m.width,m.height);
+ sbx_sleep_until(clock_ns()+10000000ull);
+ return 1;
+}
 #define PLAY_W 640u /* a game's screen: 320 x 200 doubled, as before the page went 16:9 */
 #define PLAY_H 480u
 /* Another screen mode (sbx_fb_set_mode clears it), checked and logged with its time. 0 when it is up. */
@@ -527,10 +546,11 @@ static void top_ten(uint32_t *px, const struct gm_game *g, int32_t score, int op
   p = put(line, "GMOS Top Ten "); p = put(p, stem); put(p, hsc.stage == HS_NAME ? ": name entry" : ": list"); say(line);
   int r = HS_DRAW;
   for (;;) {
+    if(storage_frame())continue;
     heartbeat();
     ge_poll();
     if (r & HS_DRAW) {hs_draw(&hsc, hs_px, hs_pal, back ? back_px : 0, back_pal); gs_show(hs_px, hs_pal, px, PLAY_W); sbx_fb_present(fb_fd, 0, 0, PLAY_W, PLAY_H);}
-    if (r & HS_DONE) break;
+    if ((r & HS_DONE)||save_sbx_busy()) break;
     r = 0;
     uint64_t now = clock_ns(), wake = hs_wake(&hsc, now); if (wake > now + 500000000ull) wake = now + 500000000ull;
     sbx_sleep_until(wake);
@@ -543,9 +563,11 @@ static void top_ten(uint32_t *px, const struct gm_game *g, int32_t score, int op
           p = put(line, "GMOS Top Ten "); p = put(p, stem); p = put(p, w ? " save failed " : " saved "); num(p, (uint32_t)-w); say(line);
         }
         r |= a;
+        if(save_sbx_busy())break;
       }
-      if (r & HS_DONE) break;
+      if ((r & HS_DONE)||save_sbx_busy()) break;
     }
+    if(save_sbx_busy())continue;
     if (have_input && s != -SBX_EAGAIN) {sbx_close(in_fd); have_input = 0; say("GMOS input removed");}
     if (!have_input) open_input();
     r |= hs_step(&hsc, clock_ns());
@@ -574,6 +596,7 @@ static void play(uint32_t *px, const struct gm_game *g) { /* px: the surface, in
   static struct sp_menu sp; char sp_stem[9], sp_key[9]; int sp_ok = !hl_stem(gamname, sp_stem);
   if (sp_ok) hl_key(sp_stem, where[g - menu.games].path, gamname, sp_key);
   for (;;) {
+    if(storage_frame())continue;
     heartbeat();
     ge_poll();
     if (r & GS_DRAW) {
@@ -615,6 +638,7 @@ static void play(uint32_t *px, const struct gm_game *g) { /* px: the surface, in
           if (q & SP_DRAW) sp_draw = 1;
           if (q & SP_FATAL) {game.phase = GS_DONE; r = GS_EXIT; break;} /* a failed load that could not be undone */
           if (q & SP_DONE) {sp_on = 0; ge_saving(0); game.showing_card = 0; gs_resume(&game, clock_ns()); sp_draw = 1;}
+          if(save_sbx_busy())break;
           continue;
         }
         if (ev[i].type == 1 && ev[i].value != 2 && game.phase == GS_PLAY && gs_scan(ev[i].code) && ev[i].code != 1) {
@@ -623,9 +647,10 @@ static void play(uint32_t *px, const struct gm_game *g) { /* px: the surface, in
         }
         if (gs_event(&game, ev[i].type, ev[i].code, ev[i].value) & GS_EXIT) {r = GS_EXIT; break;}
       }
-      if (r & GS_EXIT) break;
+      if ((r & GS_EXIT)||save_sbx_busy()) break;
     }
     if (r & GS_EXIT) break;
+    if(save_sbx_busy())continue;
     if (have_input && s != -SBX_EAGAIN) {sbx_close(in_fd); have_input = 0; gp_release_all(); say("GMOS input removed");}
     if (!have_input) open_input();
     uint64_t t = clock_ns();
@@ -749,6 +774,7 @@ int main(const sbx_startup *start) {
   if(start->major!=SBX_ABI_MAJOR)return 4; /* never opt into a different major ABI */
   generation = start->generation; abi_minor = start->minor;
   sp_set_abi(start->major, start->minor);
+  save_sbx_config(start->major,start->minor);
   if (sbx_open("/dev/log", 8, SBX_O_WRONLY, &log_fd)) return 3;
   heartbeat(); /* readiness: the kernel wants it within 10 s */
   p = put(line, "GMOS hello, ABI "); p = num(p, start->major); p = put(p, "."); p = num(p, start->minor);
@@ -778,8 +804,16 @@ int main(const sbx_startup *start) {
   if (!have_input) say("GMOS no input yet; trying again");
   static sbx_input_event ev[16]; uint64_t got;
   audio_open(); doing = "list"; uint64_t list_log = clock_ns(), cache_idle = list_log;
+  int quitting=0;
   for (;;) {
+    if(storage_frame())continue;
     heartbeat();
+    if(quitting){
+      int q=cache_quit_step();
+      if(q>0)continue;
+      if(q<0){quitting=0;say("GMOS quit deferred: cache publication failed");}
+      else {say("GMOS quit");return 0;}
+    }
     if (aud_on) {
       au_service(&aud, demo_on ? game.read : 0, game.user); if (!demo_on) bg_tick();
       if (clock_ns() - list_log >= 10000000000ull) {list_log = clock_ns(); audio_log(demo_on ? "demo 10 s" : "list 10 s");}
@@ -841,7 +875,7 @@ int main(const sbx_startup *start) {
         if (have_input) {sbx_input_state st; sbx_input_state_get(in_fd, &st);}
         break;
       }
-      if (a == GM_QUIT) {cache_flush(); say("GMOS quit"); return 0;}
+      if (a == GM_QUIT) {cache_failed=0;quitting=1;break;}
     }
     if (redraw) show_list(px);
   }

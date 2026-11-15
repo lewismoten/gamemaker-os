@@ -1,5 +1,112 @@
 # PI-2 list stall investigation — Sunday 2026-11-15
 
+## ABI 1.11 adoption — Sunday, November 15, 2026
+
+This section supersedes the GMOS-only mitigation's unresolved-ABI statements
+below; the earlier investigation and shipped patch are retained as history.
+Current changes apply to this develop-derived worktree (135 games), not the
+separate historical 215-game shipped integration patch.
+
+GMOS now gates cooperative publication on startup ABI major 1, minor >=11.
+Cache publication stages RAM and submits directly to GAMES.IDX with call 22;
+call 23 is polled once per waiting frame. Accepted handles are consumed, so no
+fsync/close/rename follows submit. Dirty bytes/revisions survive PENDING and
+ERROR and clear only on matching DONE. Later revisions stay dirty. Failure is
+reported and idle retries back off one minute. Clean Quit drains saves and the
+cache using displayed frames and health; on ABI 1.11 cache failure cancels Quit with the
+snapshot retained. No polling loop runs inside a frame.
+
+The same API covers the production high-score and F5 save transport under
+/OS/SAVES: a three-entry queue owns snapshots, stages 4096 bytes per frame,
+serializes jobs with the cache, retains errors for retry and frees only on DONE.
+While storage is busy, all asset-dependent work waits: thumbnails, songs,
+streaming VOC, reads/seeks/enumeration, launches and save loads. Waiting frames
+present the current image, feed silence instead of SD-backed audio, poll e-ink,
+send health and sleep 10 ms. Input queues until resume (SYN_DROPPED is recovered
+through the existing path). This is an explicit interaction/audio pause, not a
+claim of uninterrupted playback. See [publication policy](scan-cache.md).
+
+Copied **sdk/include/sandbox/abi.h** and **sdk/include/sandbox/syscall.h**
+byte-for-byte from kernel branch feature/async-cache-commit-1115, commit
+**a958c60**. Other SDK files retain their previous provenance in sdk/PINNED.
+ABI 1.10 and earlier retain synchronous publication and final-attempt Quit
+behavior (including exit on failure); no unknown calls are made.
+
+### Paired 70-second host runs
+
+Before is the unchanged HEAD snapshot (6f17d78); after is the working tree.
+Each row uses 135 distinct DICE-derived games, 4201 scheduled frames, the same
+unchanged source fixture and final framebuffer CRC **2491779335**. Each publishes
+once. Injected fsync is 423 ms; rename cases are 809 and 2100 ms. The new fake
+worker spends the same total simulated media time in slices of at most 1 ms,
+advancing once per benchmark frame; submission/status do no simulated SD work.
+Frame maxima include native host rendering. Health is sampled at the real
+scanner health calls and frame boundaries. The host scheduler is not a Pi model.
+
+| ABI / injected rename | Max frame before → after | Max health gap before → after | Injected max work before → after | Over-budget frames before → after |
+| --- | ---: | ---: | ---: | ---: |
+| 1.10 / 809 ms | 1232.535 → 1232.507 ms | 809 → 809 ms | 1232 → 1232 ms | 1 → 1 |
+| 1.10 / 2100 ms | 2523.532 → 2523.551 ms | 2100 → 2100 ms | 2523 → 2523 ms | 1 → 1 |
+| 1.11 / 809 ms | 1232.557 → 1.682 ms | 809 → 16.667 ms | 1232 → 1 ms | 1 → 0 |
+| 1.11 / 2100 ms | 2523.582 → 1.547 ms | 2100 → 16.667 ms | 2523 → 1 ms | 1 → 0 |
+
+The ABI 1.11 host runs meet a **16.667 ms frame budget** for both maximum frame
+cost and modeled health gap. Legacy results are unchanged apart from native
+host timing noise. All four after scenarios restart with 135 cache hits and zero
+rescans; partial TMP beside IDX is ignored. Truncated IDX or only partial TMP
+rescans all 135 candidates. This does not qualify physical card latency, the
+ARM worker switch or real framebuffer/audio costs.
+
+Artifacts: `build/list-stall-before10/`, `build/list-stall-before11/`,
+`build/list-stall-abi10/`, `build/list-stall-abi11/` (JSON and frame CSVs).
+Reproduce with `python3 tools/bench_list_stall.py --abi 10 --out PATH` and
+`--abi 11`; add `--repo` pointing at a temporary `git archive HEAD` snapshot for
+before. No branch, index, stash or commit changes are required.
+
+Tests also exercise submit failure/handle cleanup, pending second-writer and
+asset open/read/seek/enumeration EBUSY, polling without storage work, dirty
+retention on ERROR (including after publication), newer revisions surviving an
+older DONE, and the frame-driven clean-Quit drain. The board save transport is
+compiled against a separate fake kernel to test both ABI paths, immutable
+snapshots after caller reuse, queue exhaustion, chunking, failure/backoff/retry,
+DONE release, multiple save names and zero-byte saves.
+
+### Validation and board work
+
+- Final `make test-host`: **201 tests, OK, 8 skips**, **58.949 s**, including
+  both ABI paths and the legacy-Quit failure regression.
+- `make`: **passed**, ARM1176 GMOS.ELF linked against the copied SDK.
+- `make quota`: **7.07 MiB / 8 MiB**, **956 KiB** headroom.
+- Targeted list-stall/save tests passed; header byte comparisons and
+  `git diff --check` passed.
+
+No board, USB, flashing, ASan, commit or stash was used. On a spare card, still
+measure real PI-2/Zero W worst worker slices, frame/health gaps, input overflow
+recovery and paused/resumed music/VOC; exercise cold/warm scans, high scores,
+F5 names/game saves, Quit during staging/publication, EBUSY retries, full/failing
+cards and timeout recovery. Establish exact installed kernel/GMOS hashes and
+ABI. Verify the ARM context switch/stack on hardware and interrupted publication,
+restart and physical power cuts under the kernel's documented FAT failure model.
+Host success does not establish physical durability or a universal frame bound.
+
+### Adoption timeline (EST, UTC−05:00)
+
+All times below are **Sunday, November 15, 2026**.
+
+- **03:56 EST** — reviewed kernel 1.11 cache/storage and OS-author contracts;
+  copied the two SDK headers and implemented conditional submission.
+- **03:57–04:00 EST** — added retained save snapshots, frame service, pending SD
+  deferral, fake worker and paired before/after benchmarks; first ARM link passed.
+- **04:00–04:01 EST** — failure/retry, revision and Quit drain tests passed;
+  ARM quota passed at 7.07 MiB with 956 KiB headroom.
+- **04:02–04:05 EST** — completed docs and compatibility review, retained legacy
+  Quit-on-error behavior, reran all 201 host tests (58.949 s, 8 expected skips),
+  linked ARM again and rechecked quota, copied headers and whitespace. All
+  changes remain uncommitted.
+
+## Historical investigation and synchronous mitigation
+
+
 ## Evidence and build identity
 
 The supplied `2026-11-14-pi2-bundle/BOARD-TEST.md` says GMOS remains

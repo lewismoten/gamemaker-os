@@ -24,6 +24,11 @@ struct save_ops {
 };
 /* The kernel-backed ops (src/savefile_sbx.c, board build only). */
 extern const struct save_ops save_sbx_ops;
+/* ABI 1.11 board transport: save_put success means queued, not durable.
+ * Service once per frame; busy includes retained jobs waiting to retry. */
+void save_sbx_config(uint32_t major, uint32_t minor);
+int save_sbx_busy(void);
+int save_sbx_frame(uint64_t now); /* negative error is reported once per attempt */
 /* game: 1-8 of A-Z 0-9 _ -; name: a plain 8.3 name, not ending in .TMP.
    0 or a negative errno. Nothing is written for a bad name. */
 int save_put(const struct save_ops *o, const char *game, const char *name, const void *data, uint32_t n);
