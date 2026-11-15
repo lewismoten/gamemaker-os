@@ -1,0 +1,158 @@
+--- a/src/scan_store.h
++++ b/src/scan_store.h
+@@ -137,10 +137,9 @@
+  cache_copy(cache_wire+13,s->title,GM_TITLE_MAX+1);cache_copy(cache_wire+34,s->gam,gn);
+  gc_add(&scan_cache,path,key,kn,cache_wire,34+gn+s->record_bytes);
+ }
+-static uint32_t cache_misses_zip; /* ZIP reads already covered by a write */static uint64_t cache_ckpt_ns;
+ static uint32_t cache_pending; /* bytes of the fresh cache still to persist: cache_flush writes them */
+-/* The scan is done: close the fresh cache in memory. Writing it (an fsync and a rename can block for half a second)
+-   waits for cache_flush, which GMOS calls once the games list is on screen. */
++/* Seal after discovery; publish only from an idle pass or clean shutdown.
++ * SDK fsync/rename remain synchronous: idle publication has no latency bound. */
+ static void arch_seal_hook(void); /* main.c: adds the Archive folder's signature record */
+ static int cache_wait; /* the Archive ZIPs are still being read: seal once they are (cache_seal) */
+ static void cache_seal(void) {
+@@ -176,8 +175,8 @@
+ /* Persist the fresh cache: write temp file, fsync, rename (power-cut safe). Each step's time is logged once. */
+ static uint64_t cache_try_ns; /* when the last write was tried (retries wait a minute) */
+ static void cache_flush(void) {
+- uint32_t n=cache_pending;cache_pending=0;if(!n)return;
+- n=gc_finish(&scan_cache);if(!n){say("GMOS cache capacity exceeded; live scan retained");return;} /* later adds and CRC patches: close it again */
++ uint32_t n=cache_pending;if(!n)return;
++ n=gc_finish(&scan_cache);if(!n){cache_pending=0;say("GMOS cache capacity exceeded; live scan retained");return;} /* later adds and CRC patches: close it again */
+  sbx_clock_ns(&cache_try_ns);
+  uint64_t t0=0,t1=0,fd,got,wmax=0,wsum=0;uint32_t chunks=0;
+  sbx_clock_ns(&t0);
+@@ -191,7 +190,7 @@
+    sbx_clock_ns(&a1);a1-=a0;wsum+=a1;if(a1>wmax)wmax=a1;chunks++;heartbeat();}
+   sbx_clock_ns(&t1);t0=t1;
+   if(!bad)bad=sbx_fsync(fd);
+-  heartbeat(); /* first syscall after bounded storage work: report progress */
++  heartbeat(); /* report progress between synchronous storage calls */
+   sbx_clock_ns(&t1);fs_ms=(t1-t0)/1000000u;t0=t1;
+   sbx_close(fd);
+   if(!bad){bad=sbx_rename("/sd/OS/CACHE/GAMES.TMP",22,"/sd/OS/CACHE/GAMES.IDX",22);heartbeat();}
+@@ -205,17 +204,17 @@
+    if(pn>12&&cache_equal(path,"/sd/ARCHIVE/",12)){if(kn==16)a++;}else if(pn!=11||!cache_equal(path,"/sd/ARCHIVE",11))m++;}
+   char l[96],*p=put(l,"GMOS cache: ");p=num(p,m);p=put(p," main, ");p=num(p,a);p=put(p," archive, write ");put(p,bad?"failed":"ok");say(l);}
+  if(bad){cache_pending=n;say("GMOS cache write unavailable; live scan retained, will retry");}
++ else cache_pending=0;
+ }
+-/* While the Archive ZIPs are being read the cache is saved every 25 new ZIPs or 30 s (whichever is first), so a power cut or
+-   reboot mid-scan keeps what was read. Returns 1 when a write was made (it takes up to half a second). */
++/* No publication during incremental discovery. Idle completion and Quit own it.
++ * SDK fsync/rename remain synchronous and need kernel support for a hard bound. */
+ static int cache_checkpoint(uint64_t now,uint32_t reads) {
+- if(!cache_enabled||scan_cache.overflow||abi_minor<4)return 0;
+- if(!cache_ckpt_ns)cache_ckpt_ns=now;
+- if(cache_pending){if(now-cache_try_ns<60000000000ull)return 0;cache_flush();return 1;} /* a failed write is tried again after a minute */
+- uint32_t fresh=reads-cache_misses_zip;
+- if(!(fresh>=25||(fresh&&now-cache_ckpt_ns>=30000000000ull)))return 0;
+- cache_misses_zip=reads;cache_ckpt_ns=now;
+- uint32_t n=gc_finish(&scan_cache);if(!n)return 0;
+- if(scan_cache.valid&&n==scan_cache.oldbytes&&cache_equal(cache_new,cache_old,n))return 0;
+- cache_pending=n;cache_flush();return 1;
++ (void)now;(void)reads;return 0;
+ }
++/* Called only after input returned EAGAIN and no demo is active. ready means
++ * all discovery is complete; idle time does not bound synchronous SDK calls. */
++static int cache_publish_idle(uint64_t now,uint64_t last_input,int ready) {
++ if(!ready||!cache_pending||now-last_input<2000000000ull||
++    (cache_try_ns&&now-cache_try_ns<60000000000ull))return 0;
++ cache_flush();heartbeat();return 1;
++}
+--- a/src/main.c
++++ b/src/main.c
+@@ -1152,18 +1152,18 @@
+ static int arch_bg(uint16_t *px) {
+   uint64_t now = clock_ns();
+   if (now - demo_idle < 2000000000ull) return 0; /* a key was pressed a moment ago: stay out of the way */
++  if (cache_publish_idle(now, demo_idle, arch_next >= arch_n)) return 1;
+   int work = 0;
+   if (arch_check_step(now)) {
+     say("GMOS archive folder changed; updating the difference"); arch_relist(0); work = 2;
+   } else if (crc_dirty && crc_flushed && now - crc_flushed >= 600000000000ull) {
+-    crc_flushed = now; crc_dirty = 0; cache_resave(); doing = "cache"; cache_flush(); return 1; /* at most one write every ten minutes */
++    crc_flushed = now; crc_dirty = 0; cache_resave(); return 1; /* queue CRC progress; the idle publication gate owns writes */
+   } else {
+     if (!crc_flushed) crc_flushed = now;
+     work = arch_crc_step();
+   }
+   if (work == 2) {
+     menu.scan_left = arch_n - arch_next; arch_dirty = 0; arch_shown = now; doing = "list"; show_list(px);
+-    if (arch_next >= arch_n) cache_flush();
+   }
+   return work;
+ }
+@@ -1248,7 +1248,6 @@
+   }
+   ge_library(menu.count);
+   show_list(px);
+-  cache_flush(); /* the scan cache, now that the list is up (the kernel queues key presses meanwhile) */
+   open_input();
+   if (!have_input) say("GMOS no input yet; trying again");
+   sbx_input_event ev[GI_BATCH]; uint32_t count;
+@@ -1285,7 +1284,7 @@
+         /* The list redraws every few seconds while scanning, and once more when it ends (then with the final counts). */
+         if (!menu.scan_left || now - arch_shown >= 3000000000ull) {arch_dirty = 0; arch_shown = now; doing = "list"; show_list(px);}
+         if (arch_next < arch_n) cache_checkpoint(now, arch_zip_reads);
+-        if (arch_next >= arch_n) {char l[64], *q = put(l, "GMOS archive tab: "); q = num(q, menu.archive_count); put(q, menu.archive_count == 1 ? " game" : " games"); say(l); cache_flush();}
++        if (arch_next >= arch_n) {char l[64], *q = put(l, "GMOS archive tab: "); q = num(q, menu.archive_count); put(q, menu.archive_count == 1 ? " game" : " games"); say(l);}
+       } else if (arch_bg(px)) {
+         audio_sleep_until(clock_ns() + 10000000ull);
+       } else {
+@@ -1338,6 +1337,9 @@
+       else bg_next = clock_ns();
+     }
+     if (action == GM_QUIT) {
++      if (cache_wait) {cache_wait = 0; cache_seal();}
++      if (crc_dirty) cache_resave();
++      cache_flush();
+       /* The kernel does not repaint on exit: leave a black frame, not the Options menu. */
+       if (!screen_mode(GM_W, GM_H, SBX_FB_RGB565)) {ba_blank(px, GM_W); sbx_fb_present(fb_fd, 0, 0, GM_W, GM_H);}
+       say("GMOS quit"); return 0;
+--- a/tools/profile_scan.py
++++ b/tools/profile_scan.py
+@@ -101,7 +101,7 @@
+ static void jstr(const char*s){putchar('"');for(;*s;s++){unsigned char c=*s;if(c=='"'||c=='\\')printf("\\%c",c);else if(c<32||c>=127)printf("\\u%04x",c);else putchar(c);}putchar('"');}
+ int main(int argc,char**argv){if(argc!=2)return 2;root=argv[1];for(int i=0;i<64;i++)handles[i].f=-1;abi_minor=getenv("GMOS_SCAN_CACHE")?5:3;if(getenv("GMOS_SCAN_ABI"))abi_minor=(unsigned)atoi(getenv("GMOS_SCAN_ABI"));sp_set_abi(1,abi_minor);uint64_t t=ns();find_games();unsigned arch_left=arch_n-arch_next,left_shown=menu.scan_left,arch_steps=0;
+  uint64_t t_find=ns()-t,t1=ns();unsigned stop_at=getenv("GMOS_SCAN_ARCH_STOP")?(unsigned)atoi(getenv("GMOS_SCAN_ARCH_STOP")):~0u;while(getenv("GMOS_SCAN_ARCH")&&arch_next<arch_n&&arch_steps<stop_at){arch_step();arch_steps++;if(arch_next<arch_n)cache_checkpoint(1000000000ull*arch_steps,arch_zip_reads);} /* GMOS_SCAN_ARCH_STOP=N: power cut after N steps, nothing is written at exit */
+- if(arch_next<arch_n&&getenv("GMOS_SCAN_ARCH_STOP")){printf("{\"stopped\":%u}\n",arch_steps);return 0;}
++ if(arch_next<arch_n&&getenv("GMOS_SCAN_ARCH_STOP")){if(getenv("GMOS_SCAN_CLEAN_QUIT")){cache_wait=0;cache_seal();if(crc_dirty)cache_resave();cache_flush();}printf("{\"stopped\":%u}\n",arch_steps);return 0;}
+  uint64_t t_arch=ns()-t1;unsigned crc_done=0,crc_max_chunk=0,check_passes=0,check_changed=0,relisted=0;uint64_t t_crc=0,t_check=0,t_relist=0;
+  if(getenv("GMOS_SCAN_HOOK")&&system(getenv("GMOS_SCAN_HOOK")))return 3; /* the card changes behind the board's back */
+  if(getenv("GMOS_SCAN_CHECK")){t1=ns();uint64_t now=1000000000000ull;unsigned guard=0;
+--- a/tests/test_scan.py
++++ b/tests/test_scan.py
+@@ -272,13 +272,15 @@
+             with zipfile.ZipFile(b,'w',zipfile.ZIP_DEFLATED) as z: z.writestr('DICE.GAM',bytes(gam))
+             (self.card/('ARCHIVE/Z%03d.ZIP'%k)).write_bytes(b.getvalue())
+ 
+-    def test_interrupted_archive_scan_keeps_what_it_read(self):
++    def test_archive_publishes_on_clean_quit_but_not_during_discovery(self):
+         self._zips(60)
+         env=dict(os.environ,GMOS_SCAN_CACHE='1',GMOS_SCAN_ARCH='1')
+         run=lambda **e:json.loads(subprocess.check_output([str(self.probe),str(self.card)],env=dict(env,**e)))
+-        self.assertIn('stopped',run(GMOS_SCAN_ARCH_STOP='30')) # a power cut: checkpoint after 25 new ZIPs, nothing at exit
++        self.assertIn('stopped',run(GMOS_SCAN_ARCH_STOP='30')) # abrupt stop during discovery
++        self.assertFalse((self.card/'OS/CACHE/GAMES.IDX').exists())
++        self.assertIn('stopped',run(GMOS_SCAN_ARCH_STOP='30',GMOS_SCAN_CLEAN_QUIT='1'))
+         self.assertTrue((self.card/'OS/CACHE/GAMES.IDX').exists())
+-        resumed=run();self.assertEqual(resumed['arch_zip_reads'],35) # the 25 checkpointed ZIPs are not read again
++        resumed=run();self.assertEqual(resumed['arch_zip_reads'],30) # clean Quit preserved all 30 parsed ZIPs
+         self.assertEqual(run()['arch_zip_reads'],0)
+ 
+     def test_full_card_of_archive_zips_fits_the_cache(self):
+--- a/tests/test_scan_quiet.py
++++ b/tests/test_scan_quiet.py
+@@ -37,6 +37,8 @@
+         self.assertLess(src.index('if (demo_run(px))', loop), idle[0])  # after the demo branch has `continue`d: no reads while a demo runs
+         self.assertLess(src.index('play((uint32_t *)surface, g)', loop), len(src))
+         self.assertFalse(re.search(r'arch_step', src[src.index('static void play('):src.index('static void play(') + 4000]))  # play() never steps the scan
+-        self.assertIn('cache_flush();', src[idle[0]:idle[0] + 900])    # the cache is written once, when the last file is read
++        self.assertNotIn('cache_flush();', src[idle[0]:idle[0] + 900])  # completion only seals; an idle pass publishes
++        self.assertIn('cache_publish_idle(now, demo_idle, arch_next >= arch_n)', src)
++        self.assertIn('cache_flush();', src[src.index('if (action == GM_QUIT) {'):][:220])
+ 
+ if __name__ == '__main__': unittest.main()
