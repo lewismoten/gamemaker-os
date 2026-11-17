@@ -156,11 +156,12 @@ at the per-call rendering budget instead of spinning indefinitely.
 
 The open line should still report the real kernel capacity. During steady play,
 successive `GMOS audio game 5 s` rows should show the cumulative `underruns`
-counter staying flat (ideally zero after startup), no new overruns/EAGAIN,
-and around 240,000 additional rendered frames per five seconds. The logged
+counter staying flat (zero is ideal after startup), no new overruns/EAGAIN,
+and about 240,000 additional rendered frames per five seconds. The logged
 queue is an instantaneous sample, not a guaranteed 5,760: it drains between
-refills. After a refill it should be close to 5,760 on the current kernel, or
-4,096 on the older ring, instead of repeatedly approaching zero. Pump gaps
-should be comfortably below this headroom; the 18.2 Hz tick and one-line-per-
+refills. Right after a refill it reads about 5,760 on the current kernel, or
+4,096 on the older ring; a queue that repeatedly nears zero is a fail. The
+pump-gap figure in the same log row is the number to compare with the
+buffer's headroom (measure it on the board; no fixed limit is set here); the 18.2 Hz tick and one-line-per-
 present report cadence remain unchanged. Sustained growth in underruns still
 requires checking pump-gap, sound-read and synth-CPU figures on the board.

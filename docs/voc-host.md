@@ -128,7 +128,7 @@ oracles, ARM1176 instruction assertions, mutations and real-ring host compositio
 Native and qemu-user results are not Pi clock/capacity/deadline measurements.
 No hardware test or TV listening took place.
 
-Still separate: independent review and Mac acceptance/integration; H1 sink,
+Still separate: independent review and the maintainer's acceptance and integration; H1 sink,
 firmware/config/clock and compatible driver provenance; safe DMA/cache/IRQ/USB;
 checked ABI and source-reader ownership/EOF; measured producer starvation during
 synchronous SD; live one-take local/remote scheduling; actual Zero W combined

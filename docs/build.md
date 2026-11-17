@@ -152,7 +152,7 @@ usb_kernel.py <port> fault --elf build/GMOS.ELF
 `fault` explains the saved FAULT.TXT, including the last OS log lines; optional
 `--elf` resolves addresses when a local symbolizer is available. Keep the ELF
 from the failing run. Missing logs are normal before that subsystem records one.
-Older kernel tools may lack get/ls/fault; use the paired integration revision.
+A `usb_kernel.py` from an older sandbox-kernel may lack `get`, `ls` and `fault`; use the revision named in `sdk/PINNED`.
 
 A packed game is one file: `put DICE.GMP --name POCKET/DICE.GMP` (or
 `GAMES/DICE.GMP`), up to 1 MiB; see [gmp.md](gmp.md).
@@ -242,7 +242,7 @@ from the commit in `sdk/PINNED`; the host transport lives under `tests/host/`.
 ## Open a game by folder name over USB
 
 With GMOS on the games grid or details view (also after returning from a game),
-run this from the GMOS checkout on the Mac, replacing the port and `DICE`:
+run this from the GMOS checkout, replacing the port and `DICE`:
 
 ```sh
 python3 tools/open_game.py /dev/cu.usbmodemXXXX DICE
@@ -251,10 +251,10 @@ python3 tools/open_game.py /dev/cu.usbmodemXXXX DICE --play
 
 The helper calls the sibling kernel checkout's `scripts/usb_kernel.py key`.
 Use `--usb-kernel /path/to/sandbox-kernel/scripts/usb_kernel.py` for another
-checkout. The exact equivalent for opening DICE's details is:
+checkout (the serial port is `/dev/cu.usbmodem...` on macOS and `/dev/ttyACM0` on Linux). The exact equivalent for opening DICE's details is:
 
 ```sh
-python3 /Users/lewismoten/dev/sandbox-kernel/scripts/usb_kernel.py /dev/cu.usbmodemXXXX key 53 32 23 46 18 enter --gap 0.1 --seconds 2
+python3 <sandbox-kernel>/scripts/usb_kernel.py <serial-port> key 53 32 23 46 18 enter --gap 0.1 --seconds 2
 ```
 
 Slash (Linux code 53) starts or resets the request; type the folder alias and

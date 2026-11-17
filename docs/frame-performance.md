@@ -9,7 +9,7 @@ From the repository root:
 
 ```sh
 make build/host/frame_bench
-build/host/frame_bench /Users/lewismoten/dev/GameMaker/games/year2000/disk year2000.gam 1000
+build/host/frame_bench <games/year2000/disk, built in a Game-Maker: Sandbox Edition checkout> year2000.gam 1000
 make test
 make all js quota
 ```

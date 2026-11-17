@@ -97,13 +97,13 @@ fell from 23,005 to 1,676, with 136 to zero GAM CRCs and zero warm writes. The
 cold build also writes the cache and is a separate phase. These are **host-only**
 results; final exact samples/build IDs belong to the private signed handoff.
 
-## Mac/Pi validation gate
+## Maintainer validation gate
 
 Physical-card durability and current full-library performance acceptance remain
 **hardware-untested**. The historical host samples above are not current Pi results.
 
-No Pi run or current 135-game card/frame baseline was available on Kaylee.
-Retain baseline/candidate card copies. Mac alone reviews/imports bundles and
+No Pi run or current 135-game card/frame baseline was available on the Linux build host.
+Retain baseline/candidate card copies. Only the maintainer reviews and imports bundles and
 installs firmware. Record exact kernel commit/build ID, INFO generation, ABI,
 card identity, cold power-on vs restart, UART/USB state. User's original numbers
 were generation24, approximately23s listing /122 games and72ms GMP title loading;

@@ -1,10 +1,9 @@
 # Copying games onto a FAT card
 
-This is a **host-qualified candidate**, paired with sandbox-kernel ABI 1.5
-(original qualification commit `3010a7c4c66f76bbef61fe21ccf0545cfe1ea39d`;
-the current `sdk/PINNED` is ABI 1.11).
-New desktop-card/Pi acceptance is not claimed. The Mac owns integration and
-physical-card testing; neither repository was pushed or merged for this work.
+Status: tested on a host computer only, with sandbox-kernel ABI 1.5
+(original commit `3010a7c4c66f76bbef61fe21ccf0545cfe1ea39d`; the current
+`sdk/PINNED` is ABI 1.11). Not yet tested on a real card or Pi. The maintainer
+does the integration and the physical-card testing.
 
 ## Copy, eject, play
 
@@ -19,7 +18,7 @@ physical-card testing; neither repository was pushed or merged for this work.
    Loose games are found at folder depths 1–2. ZIP/EXE files are considered
    directly in `GAMES` or in one collection folder. A depth-2 game is also
    found when its parent already contains a game; deeper discovery is bounded
-   away, while assets themselves may be nested within the kernel path limits.
+   away, while assets can sit in subfolders as long as the full path fits the kernel limit.
 4. Eject/unmount the card safely, power down the Pi, insert the card and boot.
    This is not a hot-swap workflow. Select the game, open its details and Play.
    Back/Esc pauses play; Leave game returns through scores and the DOS menu,
@@ -36,7 +35,7 @@ USB `put`/`putgame` still has its separate 8.3 installation contract.
 ## ZIP layouts and limits
 
 Supported ZIP32 methods are **stored (0)** and **raw deflate (8)**, inflated by
-vendored puff. A `.GAM` and its assets may be at the ZIP root, or inside one
+vendored puff. A `.GAM` and its assets can be at the ZIP root, or inside one
 wrapper folder. Nested assets under that game root are supported. The reader
 is the same `gp_read_fn` interface used by loose files and GMPs. It reads the
 archive in place: no extraction, no executing an EXE stub, no new game-data
@@ -152,7 +151,7 @@ menu CRC `3288680219`. Forty alternating warm runs per candidate show:
 Thus the incremental-cache benefit and bounded logs remain, but this host
 measurement has **8.09% (+0.160 ms) warm CPU overhead**, not a demonstrated
 zero-regression result. Cold samples were about 6.25 / 6.45 ms; they are host
-samples, not Pi SD timing. Mac must compare cold/warm listing and actual launch
+samples, not Pi SD timing. The maintainer must compare cold/warm listing and actual launch
 latency on the approved real card before accepting the performance criterion.
 No physical-Pi launch, add/remove, power-cut or board framebuffer run was done.
 No QEMU ARM binary or serial Pi device was available in this worker.
