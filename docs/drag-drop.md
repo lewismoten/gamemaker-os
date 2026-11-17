@@ -166,4 +166,4 @@ GMOS_HOST=build/host python3 tests/smoke_drag_drop_kernel.py /path/to/kernel /pr
 ```
 
 The private handoff binds exact signed branches, source/artifact hashes,
-commands, complete logs, corpus fingerprints and remaining Mac/Pi gates.
+commands, complete logs, corpus fingerprints and remaining maintainer and Pi gates.
