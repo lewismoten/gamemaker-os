@@ -6,7 +6,7 @@ AI models used on this repository:
 
 | Model | Tool | What it did |
 | --- | --- | --- |
-| GPT-6.1 Sol (OpenAI) | Hermes Agent (openai-codex) | Isolated unlinked PC-speaker PCM producer, bounded PCM8 VOC decoder/resampler and stereo mixer, source/corpus oracles, host/ARM qualification, tests and documentation (2026-11-08); no live dispatch or HDMI output. Pure DOS GAME0.SAV wire codec, synthetic host oracles/tests and documentation (2026-11-09); no gameplay save/load bridge |
+| GPT-6.1 Sol (OpenAI) | Hermes Agent (openai-codex) | Isolated unlinked PC-speaker PCM producer, bounded PCM8 VOC decoder/resampler and stereo mixer, source/corpus oracles, host/ARM qualification, tests and documentation (2026-11-08); no live dispatch or HDMI output. Pure DOS GAME0.SAV wire codec, synthetic host oracles/tests and documentation (2026-11-09); no gameplay save/load bridge. G-01 per-Quit bounded final scan-cache attempt, main-loop Quit integration and production-bound host fault tests (2026-11-18); no save/high-score changes or physical acceptance |
 | GPT-6.1 Sol (OpenAI) | ChatGPT | The boot art in `art/` (castle badge, HDMI boot and diagnostics layouts, e-ink screens, favicon, social preview), made from the maintainer's directions; MIT (`art/LICENSE.txt`) (2026-11-09) |
 | Claude Opus 5.5 (Anthropic) | Claude Code | Wrote the README (2026-11-06) |
 | Claude Opus 5.5 (Anthropic) | Claude Code | First program GMOS.ELF: games list, .GAM title reader, bitmap font (lowercase and punctuation drawn new), layout, input handling, host tests, build notes, board runs (2026-11-07) |

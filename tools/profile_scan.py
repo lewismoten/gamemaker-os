@@ -3,6 +3,8 @@
 Usage: python3 profile_scan.py REPO CARD OUTDIR [REPEATS]
 CARD contains GAMES and optionally POCKET, OS. Native readdir order, not FAT.
 GMOS_SCAN_CACHE=1 opts into cache writes: use ONLY a disposable card COPY.
+GMOS_SUBMIT_ERROR=1 injects persistent ABI 1.11 submit failure; GMOS_ASYNC_ERROR=1
+injects worker ERROR. Publication counters/outcome are emitted, not save tests.
 """
 import sys,pathlib,subprocess,hashlib,json,platform,os,shlex
 repo,card,out=map(lambda s:pathlib.Path(s).resolve(),sys.argv[1:4]);out.mkdir(parents=True,exist_ok=True)
@@ -133,6 +135,7 @@ int main(int argc,char**argv){if(argc!=2)return 2;root=argv[1];for(int i=0;i<64;
  printf("{\"elapsed_ns\":%llu,\"games\":%u,\"menu_crc\":%u,\"where_crc\":%u",(unsigned long long)t,menu.count,__real_gm_crc32(0,(const uint8_t*)&menu,sizeof menu),__real_gm_crc32(0,(const uint8_t*)where,sizeof where));
  #define FIELD(x) printf(",\"" #x "\":%llu",(unsigned long long)x)
  FIELD(opens);FIELD(dir_opens);FIELD(file_opens);FIELD(read_calls);FIELD(read_bytes);FIELD(dent_calls);FIELD(dent_entries);FIELD(logs);FIELD(log_bytes);FIELD(healths);FIELD(seeks);FIELD(io_ns);FIELD(crc_ns);FIELD(crc_calls);FIELD(crc_bytes);FIELD(lib_ns);FIELD(lib_calls);
+ FIELD(submit_calls);FIELD(status_calls);FIELD(cache_pending);FIELD(cache_inflight);FIELD(cache_failed);
  printf(",\"inclusive_phase_ns\":[");for(unsigned i=0;i<5;i++)printf("%s%llu",i?",":"",(unsigned long long)phase_ns[i]);printf("],\"phase_calls\":[");for(unsigned i=0;i<5;i++)printf("%s%llu",i?",":"",(unsigned long long)phase_calls[i]);printf("],\"list\":[");
  for(unsigned j=0;j<menu.count;j++){
   unsigned i=menu.order[j];const struct gm_game*g=&menu.games[i];

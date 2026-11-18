@@ -133,7 +133,9 @@ int main(int argc,char **argv) {
  if(sbx_open("/sd/GAMES/LIBRARY.JSL",21,0,&asset)||sbx_open("/sd/GAMES",9,0,&dir))return 21;
  setenv("GMOS_SUBMIT_ERROR","1",1);cache_flush();
  if(cache_inflight||cache_pending!=dirty||writer_open)return 22;
- unsetenv("GMOS_SUBMIT_ERROR");cache_flush();
+ cache_quit_begin();uint64_t failed_submits=submit_calls;
+ if(cache_quit_step()!=0||submit_calls!=failed_submits+1||cache_pending!=dirty||writer_open)return 35;
+ unsetenv("GMOS_SUBMIT_ERROR");cache_quit_begin();cache_flush();
  if(!cache_inflight||cache_pending!=dirty||writer_open||job_state!=SBX_COMMIT_PENDING)return 23;
  uint64_t calls=status_calls;cache_poll();
  if(status_calls!=calls+1||job_state!=SBX_COMMIT_PENDING||cache_pending!=dirty)return 24;
@@ -142,9 +144,14 @@ int main(int argc,char **argv) {
     sbx_read(asset,b,1,&got)!=-16||sbx_seek(asset,0,&pos)!=-16||sbx_getdents_meta(dir,b,sizeof b,&got)!=-16)return 25;
  setenv("GMOS_ASYNC_ERROR","1",1);
  while(job_state==SBX_COMMIT_PENDING){heartbeat();host_cache_worker();cache_poll();}
- if(cache_inflight||!cache_failed||cache_pending!=dirty||cache_quit_step()!=-1)return 26;
+ if(cache_inflight||!cache_failed||cache_pending!=dirty)return 26;
+ /* This failure preceded Quit: allow one final attempt, then EXIT on ERROR. */
+ cache_quit_begin();
+ if(cache_quit_step()!=1)return 33;
+ while(job_state==SBX_COMMIT_PENDING){heartbeat();host_cache_worker();cache_poll();}
+ if(cache_quit_step()!=0||!cache_pending)return 34;
  unsetenv("GMOS_ASYNC_ERROR");sbx_close(asset);sbx_close(dir);
- cache_failed=0;cache_try_ns=0;
+ cache_quit_begin();cache_try_ns=0;
  if(cache_quit_step()!=1||!cache_pending)return 27;
  /* A later discovery must survive the older snapshot's DONE. */
  cache_revision++;
@@ -154,8 +161,8 @@ int main(int argc,char **argv) {
  /* Publication may succeed before cleanup reports ERROR. Retain and retry. */
  while(job_state==SBX_COMMIT_PENDING){heartbeat();host_cache_worker();}
  job_state=SBX_COMMIT_ERROR;job_error=-5;cache_poll();
- if(!cache_pending||cache_quit_step()!=-1)return 30;
- cache_failed=0;
+ if(!cache_pending||cache_quit_step()!=0)return 30;
+ cache_quit_begin();
  if(cache_quit_step()!=1)return 31;
  while(cache_inflight){heartbeat();host_cache_worker();cache_poll();}
  if(cache_pending||cache_quit_step()||submit_calls<4)return 32;

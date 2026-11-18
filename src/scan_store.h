@@ -199,11 +199,15 @@ static int cache_publish_idle(uint64_t now,uint64_t last_input,int ready) {
  cache_flush();heartbeat();return 1;
 }
 
-/* Clean Quit is a frame-driven drain, never a polling loop inside a frame. */
+/* Each Quit gets one final attempt after any pre-existing publication drains.
+ * A persistent cache error must not cancel Quit invisibly. Pending work still
+ * advances frame-by-frame; success retains the revision-aware drain behavior. */
+static int cache_quit_attempted;
+static void cache_quit_begin(void) {cache_failed=0;cache_quit_attempted=0;}
 static int cache_quit_step(void) {
  if(abi_minor<11){cache_flush();return 0;} /* preserve legacy final-attempt exit */
  if(cache_inflight)return 1;
- if(cache_failed)return -1;
- if(cache_pending)cache_flush();
- return cache_inflight?1:cache_pending?-1:0;
+ if(cache_failed&&cache_quit_attempted)return 0; /* give up publication, not Quit */
+ if(cache_pending){cache_quit_attempted=1;cache_flush();}
+ return cache_inflight?1:0;
 }

@@ -809,10 +809,8 @@ int main(const sbx_startup *start) {
     if(storage_frame())continue;
     heartbeat();
     if(quitting){
-      int q=cache_quit_step();
-      if(q>0)continue;
-      if(q<0){quitting=0;say("GMOS quit deferred: cache publication failed");}
-      else {say("GMOS quit");return 0;}
+      if(cache_quit_step())continue;
+      say("GMOS quit");return 0;
     }
     if (aud_on) {
       au_service(&aud, demo_on ? game.read : 0, game.user); if (!demo_on) bg_tick();
@@ -875,7 +873,7 @@ int main(const sbx_startup *start) {
         if (have_input) {sbx_input_state st; sbx_input_state_get(in_fd, &st);}
         break;
       }
-      if (a == GM_QUIT) {cache_failed=0;quitting=1;break;}
+      if (a == GM_QUIT) {cache_quit_begin();quitting=1;break;}
     }
     if (redraw) show_list(px);
   }
