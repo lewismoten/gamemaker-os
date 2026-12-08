@@ -32,11 +32,19 @@ static int splash(const char *name) {
   return 1;
 }
 /* Nearly every pixel one color (more than 97 %). */
-static int blank(const uint8_t *px) {
+static int blank(const uint8_t *px, const uint8_t *pal) {
   static uint32_t counts[256];
   for (unsigned i = 0; i < 256; i++) counts[i] = 0;
   uint32_t top = 0;
-  for (uint32_t i = 0; i < W * H; i++) if (++counts[px[i]] > top) top = counts[px[i]];
+  for (uint32_t i = 0; i < W * H; i++) counts[px[i]]++;
+  /* Palette entries may alias: count visible colors, not just indices. */
+  for (unsigned i = 0; i < 256; i++) if (counts[i]) {
+    for (unsigned j = i + 1; j < 256; j++)
+      if (counts[j] && pal[i * 3] == pal[j * 3] && pal[i * 3 + 1] == pal[j * 3 + 1] && pal[i * 3 + 2] == pal[j * 3 + 2]) {
+        counts[i] += counts[j]; counts[j] = 0;
+      }
+    if (counts[i] > top) top = counts[i];
+  }
   return top * 100u > W * H * 97u;
 }
 /* levelPicture.ts busyness: distinct colors (up to 40) times the share not of the commonest, on every 4th pixel; x1000. */
@@ -64,7 +72,9 @@ static int fli_pic(int32_t n, uint8_t *px, uint8_t *pal) {
   for (uint32_t k = 0; k < f.frames; k++) {
     static uint8_t canvas[GP_FLI_PIXELS];
     if (!k) zero(canvas, sizeof canvas);
+    uint32_t found = f.found;
     gp_fli_frame(&f, canvas, frame_pal);
+    if (f.found == found) break; /* a truncated file has no more frames to score */
     zero(frame, sizeof frame);
     for (uint32_t y = 0; y < H && y < f.h; y++) for (uint32_t x = 0; x < W && x < f.w; x++) frame[y * W + x] = canvas[y * f.w + x];
     uint32_t b = busyness(frame, frame_pal);
@@ -122,7 +132,7 @@ static int graphic(gp_read_fn read, void *user, const char *name, int depth, uin
     r = gif_at(read(user, gif, file, sizeof file), x, y, px, pal);
   } else if (is(e, ".fli") || is(e, ".flc")) r = fli_pic(read(user, name, file, sizeof file), px, pal);
   else if (is(e, ".lst")) return list_pic(read, user, name, depth, px, pal);
-  return r || blank(px) ? -1 : 0;
+  return r || blank(px, pal) ? -1 : 0;
 }
 int gm_title_picture(gp_read_fn read, void *user, const char *gam_name, uint8_t *px, uint8_t *pal) {
   if (gp_open(read, user, gam_name) < 0) return -1;

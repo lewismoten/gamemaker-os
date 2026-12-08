@@ -187,6 +187,30 @@ class Layout(unittest.TestCase):
         c().gp_gif.argtypes = [C.c_char_p, C.c_uint32, C.c_void_p, C.c_void_p]
         self.assertEqual(c().gp_gif(gif, len(gif), wpal, want), 0)
         self.assertEqual(bytes(px), bytes(want)); self.assertEqual(bytes(pal), bytes(wpal))
+    def test_blank_palette_aliases_are_skipped(self):
+        # Two distinct indices can draw the same color. A solid slide must
+        # not hide the game's real title just because it uses both indices.
+        import io, tempfile
+        from PIL import Image
+        palette = [0] * 768
+        palette[6:9] = [255, 255, 255]
+        for white_pixels, should_skip in ((0, True), (1919, True), (1920, False)):
+            with self.subTest(white_pixels=white_pixels), tempfile.TemporaryDirectory(dir=OUT) as tmp:
+                folder = pathlib.Path(tmp)
+                for name in ('DICE.GAM', 'TITLE.GIF', 'MENU.GIF'):
+                    (folder / name).write_bytes((DICE / name).read_bytes())
+                image = Image.new('P', (320, 200)); image.putpalette(palette)
+                image.putdata([2] * white_pixels + [i % 2 for i in range(64000 - white_pixels)])
+                stream = io.BytesIO(); image.save(stream, format='GIF', optimize=False)
+                (folder / 'BLANK.GIF').write_bytes(stream.getvalue())
+                (folder / 'TITLE.LST').write_bytes(b'blank.gif 100\ntitle.gif 1\n')
+                p = Page(); self.assertTrue(p.add_folder(folder)); got = p.title_picture(0)
+                self.assertIsNotNone(got)
+                want = (C.c_uint8 * 64000)(); wpal = (C.c_uint8 * 768)()
+                gif = (DICE / 'TITLE.GIF').read_bytes() if should_skip else stream.getvalue()
+                c().gp_gif.argtypes = [C.c_char_p, C.c_uint32, C.c_void_p, C.c_void_p]
+                self.assertEqual(c().gp_gif(gif, len(gif), wpal, want), 0)
+                self.assertEqual(bytes(got[0]), bytes(want)); self.assertEqual(bytes(got[1]), bytes(wpal))
     def test_grid(self):
         p = Page(); p.add_folder(DICE); p.add('ALPHA', 'A'); p.add('BETA', 'B', gam='BETA.GAM'); p.add('LOOSE', 'L'); p.index(INDEX); p.finish()
         p.keys('tab', 'tab', 'tab')                                                           # Bizarre, Other, Starters (Roll the Dice)
