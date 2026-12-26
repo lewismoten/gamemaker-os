@@ -64,7 +64,9 @@ static int fli_pic(int32_t n, uint8_t *px, uint8_t *pal) {
   for (uint32_t k = 0; k < f.frames; k++) {
     static uint8_t canvas[GP_FLI_PIXELS];
     if (!k) zero(canvas, sizeof canvas);
+    uint32_t found = f.found;
     gp_fli_frame(&f, canvas, frame_pal);
+    if (f.found == found) break; /* no more frame records to score */
     zero(frame, sizeof frame);
     for (uint32_t y = 0; y < H && y < f.h; y++) for (uint32_t x = 0; x < W && x < f.w; x++) frame[y * W + x] = canvas[y * f.w + x];
     uint32_t b = busyness(frame, frame_pal);
