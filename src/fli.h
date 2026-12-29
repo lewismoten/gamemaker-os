@@ -10,6 +10,7 @@ struct gp_fli {
   uint32_t w, h, frames, speed; /* speed: 1/70 s a frame (an FLC's milliseconds converted) */
   uint32_t next;                /* where the search for the next frame record starts */
   uint32_t found;               /* frame records found so far */
+  int whole;                    /* the last frame record found lies wholly within the file (a truncated one is still applied) */
 };
 /* Reads the header; 0, or -1 when it is not an FLI or FLC no bigger than 320 x 200. */
 int gp_fli_open(struct gp_fli *f, const uint8_t *d, uint32_t n);
