@@ -26,7 +26,7 @@ int gp_fli_open(struct gp_fli *f, const uint8_t *d, uint32_t n) {
     f->speed = (uint32_t)((ms * 70u * 2u + 1000u) / 2000u); /* Math.round(ms * 70 / 1000) */
   }
   f->next = magic == FLC_MAGIC ? (u32(f, 80) ? u32(f, 80) : 128) : 128;
-  f->found = 0;
+  f->found = 0; f->whole = 0;
   return 0;
 }
 /* The next frame record (records with another magic, such as FLC prefix chunks, are skipped); 0 if none. */
@@ -35,7 +35,7 @@ static uint32_t next_record(struct gp_fli *f) {
     uint32_t at = f->next, size = u32(f, at);
     if (size < 16) {f->next = f->n; return 0;}
     f->next = at + size < at ? f->n : at + size;
-    if (u16(f, at + 4) == FRAME_MAGIC) {f->found++; return at;}
+    if (u16(f, at + 4) == FRAME_MAGIC) {f->found++; f->whole = at + size >= at && at + size <= f->n; return at;}
   }
   return 0;
 }

@@ -55,18 +55,19 @@ static int gif_at(int32_t n, int32_t x, int32_t y, uint8_t *px, uint8_t *pal) {
   zero(px, W * H);
   return n > 0 && !gp_gif_draw(file, (uint32_t)n, x, y, pal, px) ? 0 : -1;
 }
-/* An animation's last frame, or its most colorful when the last is under 80 % as busy. */
+/* An animation's last complete frame, or its most colorful when the last is under 80 % as busy. */
 static int fli_pic(int32_t n, uint8_t *px, uint8_t *pal) {
   struct gp_fli f;
   if (n <= 0 || gp_fli_open(&f, file, (uint32_t)n)) return -1;
   zero(frame, sizeof frame); zero(frame_pal, sizeof frame_pal);
   uint32_t best_busy = 0; int have = 0;
+  static uint8_t canvas[GP_FLI_PIXELS], canvas_pal[768]; /* decoded into; frame, frame_pal take complete frames only */
+  zero(canvas, sizeof canvas); zero(canvas_pal, sizeof canvas_pal);
   for (uint32_t k = 0; k < f.frames; k++) {
-    static uint8_t canvas[GP_FLI_PIXELS];
-    if (!k) zero(canvas, sizeof canvas);
     uint32_t found = f.found;
-    gp_fli_frame(&f, canvas, frame_pal);
-    if (f.found == found) break; /* no more frame records to score */
+    gp_fli_frame(&f, canvas, canvas_pal);
+    if (f.found == found || !f.whole) break; /* no more frame records, or a truncated one: score complete frames only */
+    copy(frame_pal, canvas_pal, 768);
     zero(frame, sizeof frame);
     for (uint32_t y = 0; y < H && y < f.h; y++) for (uint32_t x = 0; x < W && x < f.w; x++) frame[y * W + x] = canvas[y * f.w + x];
     uint32_t b = busyness(frame, frame_pal);
